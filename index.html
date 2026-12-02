@@ -1991,6 +1991,30 @@
                             </div>
                         </div>
                         <div class="mt-6 pt-5 border-t border-gray-100 dark:border-gray-800">
+                            <div class="mb-4 p-4 rounded-2xl border border-dashed border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-[#0f111a]">
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                    <div>
+                                        <p class="text-[10px] font-black uppercase tracking-[.16em] text-gray-400">Importar itens por imagem • opcional</p>
+                                        <h3 class="font-black text-gray-900 dark:text-white mt-1">Ler foto e preencher os itens</h3>
+                                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Fotografe ou envie uma lista/tabela com produto, descrição, quantidade e valores. O sistema tenta identificar cada linha e adiciona os itens automaticamente.</p>
+                                    </div>
+                                    <label class="shrink-0 inline-flex items-center justify-center px-4 py-3 rounded-xl bg-[#baff18] text-[#111512] font-black text-xs cursor-pointer active:scale-95">
+                                        Analisar imagem
+                                        <input id="orcImagemItensOCR" type="file" accept="image/*" capture="environment" class="hidden" onchange="window.analisarImagemItensOrcamento(this)">
+                                    </label>
+                                </div>
+                                <div id="orcImagemItensStatus" class="hidden mt-3">
+                                    <div class="flex items-center justify-between gap-3 text-[11px] font-bold text-gray-500 dark:text-gray-400">
+                                        <span id="orcImagemItensStatusTexto">Preparando imagem...</span>
+                                        <span id="orcImagemItensStatusPct">0%</span>
+                                    </div>
+                                    <div class="h-1.5 bg-gray-200 dark:bg-gray-800 rounded-full overflow-hidden mt-2"><div id="orcImagemItensProgresso" class="h-full bg-[#baff18] rounded-full transition-all" style="width:0%"></div></div>
+                                    <details id="orcImagemItensDetalhes" class="hidden mt-3">
+                                        <summary class="text-[11px] font-black text-gray-500 dark:text-gray-400 cursor-pointer">Ver texto reconhecido</summary>
+                                        <pre id="orcImagemItensTexto" class="mt-2 p-3 rounded-xl bg-white dark:bg-[#161925] border border-gray-200 dark:border-gray-700 text-[10px] text-gray-600 dark:text-gray-300 whitespace-pre-wrap max-h-40 overflow-auto"></pre>
+                                    </details>
+                                </div>
+                            </div>
                             <div class="flex items-center justify-between mb-4"><div><h3 class="font-black text-gray-900 dark:text-white">Itens</h3><p class="text-xs text-gray-500 dark:text-gray-400">Foto, descrição, quantidade e preço.</p></div><button type="button" onclick="window.adicionarItemOrcamento()" class="px-3 py-2 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-gray-900 font-black text-xs">+ Item</button></div>
                             <div id="listaItensOrcamento" class="space-y-3"></div>
                         </div>
@@ -8904,6 +8928,202 @@ function chaveLoja(base, slug) { return `${base}__${slug}`; }
     });
 
     function novoItemOrcamento(){return{id:`item-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,foto:'',descricao:'',detalhe:'',qtd:1,unitario:0};}
+
+    // ORÇAMENTOS — IMPORTAÇÃO OPCIONAL DE ITENS POR IMAGEM
+    // Reutiliza o Tesseract.js já carregado no sistema. Nenhum outro módulo depende desta rotina.
+    function atualizarStatusImagemOrcamento(texto, percentual=0, mostrar=true){
+        const box=document.getElementById('orcImagemItensStatus');
+        const label=document.getElementById('orcImagemItensStatusTexto');
+        const pct=document.getElementById('orcImagemItensStatusPct');
+        const barra=document.getElementById('orcImagemItensProgresso');
+        const p=Math.max(0,Math.min(100,Number(percentual)||0));
+        if(box)box.classList.toggle('hidden',!mostrar);
+        if(label)label.textContent=texto||'';
+        if(pct)pct.textContent=`${Math.round(p)}%`;
+        if(barra)barra.style.width=`${p}%`;
+    }
+
+    function prepararImagemOrcamentoOCR(file){
+        return new Promise((resolve,reject)=>{
+            const reader=new FileReader();
+            reader.onerror=()=>reject(new Error('Não foi possível abrir a imagem.'));
+            reader.onload=()=>{
+                const img=new Image();
+                img.onerror=()=>reject(new Error('A imagem selecionada é inválida.'));
+                img.onload=()=>{
+                    const max=2200;
+                    const escala=Math.min(1,max/Math.max(img.naturalWidth||img.width,img.naturalHeight||img.height));
+                    const canvas=document.createElement('canvas');
+                    canvas.width=Math.max(1,Math.round((img.naturalWidth||img.width)*escala));
+                    canvas.height=Math.max(1,Math.round((img.naturalHeight||img.height)*escala));
+                    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+                    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+                    const dados=ctx.getImageData(0,0,canvas.width,canvas.height);
+                    const px=dados.data;
+                    const contraste=1.22, intercepto=128*(1-contraste);
+                    for(let i=0;i<px.length;i+=4){
+                        const cinza=.299*px[i]+.587*px[i+1]+.114*px[i+2];
+                        const ajustado=Math.max(0,Math.min(255,cinza*contraste+intercepto));
+                        px[i]=ajustado;px[i+1]=ajustado;px[i+2]=ajustado;
+                    }
+                    ctx.putImageData(dados,0,0);
+                    resolve(canvas);
+                };
+                img.src=String(reader.result||'');
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function numeroOCRorc(valor){
+        let s=String(valor??'').trim().replace(/R\$/gi,'').replace(/\s/g,'');
+        if(!s)return 0;
+        const temVirgula=s.includes(','),temPonto=s.includes('.');
+        if(temVirgula&&temPonto){
+            if(s.lastIndexOf(',')>s.lastIndexOf('.'))s=s.replace(/\./g,'').replace(',','.');
+            else s=s.replace(/,/g,'');
+        }else if(temVirgula)s=s.replace(/\./g,'').replace(',','.');
+        else if((s.match(/\./g)||[]).length>1)s=s.replace(/\./g,'');
+        const n=Number(s.replace(/[^\d.-]/g,''));
+        return Number.isFinite(n)?n:0;
+    }
+
+    function limparDescricaoOCRorc(txt){
+        return String(txt||'')
+            .replace(/^[\s|:;,#.-]+/,'')
+            .replace(/^\d{1,4}\s*[-.)]\s+/,'')
+            .replace(/\s{2,}/g,' ')
+            .trim();
+    }
+
+    function linhaCabecalhoOCRorc(linha){
+        const s=String(linha||'').toLowerCase();
+        const palavras=['descrição','descricao','produto','item','quantidade','qtd','unitário','unitario','valor','preço','preco','total'];
+        return palavras.filter(p=>s.includes(p)).length>=2;
+    }
+
+    function analisarLinhaOCRorc(linha, pendente=''){
+        const original=String(linha||'').replace(/[|]/g,' ').replace(/\s{2,}/g,' ').trim();
+        if(!original||linhaCabecalhoOCRorc(original))return null;
+
+        // Valores monetários são lidos da direita para a esquerda.
+        const valores=[];
+        const rxValor=/(?:R\$\s*)?\d[\d.\s]*[,.]\d{2}\b/gi;
+        let m;
+        while((m=rxValor.exec(original))!==null){
+            valores.push({texto:m[0],valor:numeroOCRorc(m[0]),inicio:m.index,fim:m.index+m[0].length});
+        }
+        if(!valores.length)return null;
+
+        const unitario=valores.length>=2?valores[valores.length-2].valor:valores[valores.length-1].valor;
+        const limiteQtd=valores.length>=2?valores[valores.length-2].inicio:valores[valores.length-1].inicio;
+        const antesValor=original.slice(0,limiteQtd).trim();
+
+        // A quantidade tende a ser o último número inteiro/decimal imediatamente antes do valor unitário.
+        const rxQtd=/(\d+(?:[,.]\d+)?)\s*(?:x|un|und|unid|unidade|unidades)?\s*$/i;
+        const qm=antesValor.match(rxQtd);
+        let qtd=qm?numeroOCRorc(qm[1]):1;
+        if(!(qtd>0) || qtd>100000)qtd=1;
+        let descricao=qm?antesValor.slice(0,qm.index).trim():antesValor;
+
+        // Se a linha anterior era somente texto, junta como descrição.
+        descricao=limparDescricaoOCRorc([pendente,descricao].filter(Boolean).join(' '));
+        if(!descricao)descricao='Item importado da imagem';
+
+        const totalInformado=valores.length>=2?valores[valores.length-1].valor:0;
+        return {descricao,qtd,unitario,totalInformado};
+    }
+
+    function extrairItensImagemOrcamento(texto){
+        const linhas=String(texto||'').split(/\r?\n/).map(x=>x.replace(/\t/g,' ').trim()).filter(Boolean);
+        const itens=[];
+        let pendente='';
+        for(const linha of linhas){
+            if(linhaCabecalhoOCRorc(linha)){pendente='';continue;}
+            const temValor=/(?:R\$\s*)?\d[\d.\s]*[,.]\d{2}\b/i.test(linha);
+            if(!temValor){
+                // Guarda somente linhas plausíveis de descrição para combinar com a próxima linha numérica.
+                const limpa=limparDescricaoOCRorc(linha);
+                if(limpa && /[A-Za-zÀ-ÿ]/.test(limpa) && limpa.length<=140)pendente=limpa;
+                continue;
+            }
+            const item=analisarLinhaOCRorc(linha,pendente);
+            pendente='';
+            if(!item||!(item.unitario>0))continue;
+            // Evita linhas de rodapé/resumo sem produto.
+            const descLower=item.descricao.toLowerCase();
+            if(/^(subtotal|total|valor total|desconto|frete|pagamento|vencimento)\b/.test(descLower))continue;
+            itens.push({
+                id:`item-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,
+                foto:'',
+                descricao:item.descricao,
+                detalhe:'',
+                qtd:Number(item.qtd||1),
+                unitario:Number(item.unitario||0)
+            });
+        }
+        return itens;
+    }
+
+    window.analisarImagemItensOrcamento=async input=>{
+        const file=input?.files?.[0];
+        if(!file)return;
+        if(!file.type.startsWith('image/')){
+            window.mostrarToast?.('Selecione uma imagem válida.','bg-red-600 text-white');
+            input.value='';
+            return;
+        }
+        if(!window.Tesseract){
+            window.mostrarToast?.('Leitura de imagem indisponível neste momento.','bg-red-600 text-white');
+            input.value='';
+            return;
+        }
+        try{
+            atualizarStatusImagemOrcamento('Preparando imagem...',5,true);
+            const imagem=await prepararImagemOrcamentoOCR(file);
+            atualizarStatusImagemOrcamento('Lendo texto da imagem...',10,true);
+            const resultado=await Tesseract.recognize(imagem,'por',{
+                logger:m=>{
+                    if(m?.status==='recognizing text'&&typeof m.progress==='number'){
+                        atualizarStatusImagemOrcamento('Identificando produtos, quantidades e valores...',10+(m.progress*80),true);
+                    }
+                }
+            });
+            const texto=String(resultado?.data?.text||'').trim();
+            const textoBox=document.getElementById('orcImagemItensTexto');
+            const detalhes=document.getElementById('orcImagemItensDetalhes');
+            if(textoBox)textoBox.textContent=texto||'Nenhum texto reconhecido.';
+            if(detalhes)detalhes.classList.remove('hidden');
+
+            atualizarStatusImagemOrcamento('Organizando os itens encontrados...',94,true);
+            const encontrados=extrairItensImagemOrcamento(texto);
+            if(!encontrados.length){
+                atualizarStatusImagemOrcamento('Não encontrei itens completos. Você pode conferir o texto reconhecido e preencher manualmente.',100,true);
+                window.mostrarToast?.('Não consegui identificar produto + quantidade + valor nessa imagem.','bg-orange-500 text-white');
+                return;
+            }
+
+            // Remove apenas o item inicial completamente vazio; nunca apaga itens já preenchidos pelo usuário.
+            if(orcamentoItens.length===1){
+                const atual=orcamentoItens[0];
+                if(!atual.foto&&!String(atual.descricao||'').trim()&&!String(atual.detalhe||'').trim()&&Number(atual.unitario||0)===0){
+                    orcamentoItens=[];
+                }
+            }
+            orcamentoItens.push(...encontrados);
+            renderizarItensOrcamento();
+            agendarSalvamentoOrcamento();
+            atualizarStatusImagemOrcamento(`${encontrados.length} ${encontrados.length===1?'item identificado e adicionado':'itens identificados e adicionados'} ao orçamento. Revise antes de gerar o PDF.`,100,true);
+            window.mostrarToast?.(`${encontrados.length} ${encontrados.length===1?'item adicionado':'itens adicionados'} pela imagem. Revise os campos antes de finalizar.`,'bg-emerald-600 text-white');
+        }catch(e){
+            console.error('Falha ao analisar imagem do orçamento:',e);
+            atualizarStatusImagemOrcamento('Não foi possível analisar esta imagem. Tente uma foto mais nítida e reta.',100,true);
+            window.mostrarToast?.('Não foi possível analisar a imagem.','bg-red-600 text-white');
+        }finally{
+            if(input)input.value='';
+        }
+    };
+
     window.adicionarItemOrcamento=()=>{orcamentoItens.push(novoItemOrcamento());renderizarItensOrcamento();agendarSalvamentoOrcamento();};
     window.removerItemOrcamento=id=>{orcamentoItens=orcamentoItens.filter(i=>i.id!==id);renderizarItensOrcamento();agendarSalvamentoOrcamento();};
     window.atualizarItemOrcamento=(id,campo,valor)=>{const i=orcamentoItens.find(x=>x.id===id);if(!i)return;i[campo]=(campo==='qtd'||campo==='unitario')?Number(valor||0):valor;atualizarPreviewOrcamento();};
